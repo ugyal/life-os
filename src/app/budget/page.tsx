@@ -15,7 +15,7 @@ import { Label } from "@/components/ui/label";
 import { Progress } from "@/components/ui/progress";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
-import { BudgetCategory, Expense } from "@/lib/types";
+import { BudgetCategory, Expense, Income, Investment } from "@/lib/types";
 import { getTodayString, getMonthPrefix, getLastDayOfMonth } from "@/lib/date-utils";
 import { PieChart, Pie, Cell, ResponsiveContainer, Tooltip, Legend } from "recharts";
 import { toast } from "sonner";
@@ -40,8 +40,12 @@ export default function BudgetPage() {
   const { user } = useAuth();
   const [categories, setCategories] = useState<BudgetCategory[]>([]);
   const [expenses, setExpenses] = useState<Expense[]>([]);
+  const [incomes, setIncomes] = useState<Income[]>([]);
+  const [investments, setInvestments] = useState<Investment[]>([]);
   const [catDialogOpen, setCatDialogOpen] = useState(false);
   const [expDialogOpen, setExpDialogOpen] = useState(false);
+  const [incDialogOpen, setIncDialogOpen] = useState(false);
+  const [invDialogOpen, setInvDialogOpen] = useState(false);
 
   // Category form
   const [catName, setCatName] = useState("");
@@ -54,6 +58,18 @@ export default function BudgetPage() {
   const [expCatId, setExpCatId] = useState("");
   const [expDesc, setExpDesc] = useState("");
   const [expDate, setExpDate] = useState(getTodayString());
+
+  // Income form
+  const [incAmount, setIncAmount] = useState(0);
+  const [incSource, setIncSource] = useState("");
+  const [incDate, setIncDate] = useState(getTodayString());
+
+  // Investment form
+  const [invName, setInvName] = useState("");
+  const [invAmount, setInvAmount] = useState(0);
+  const [invType, setInvType] = useState<Investment["type"]>("stocks");
+  const [invPlatform, setInvPlatform] = useState("");
+  const [invDate, setInvDate] = useState(getTodayString());
 
   const monthPrefix = getMonthPrefix();
   const lastDay = getLastDayOfMonth();
@@ -73,7 +89,23 @@ export default function BudgetPage() {
       where("expenseDate", "<=", lastDay),
       orderBy("expenseDate", "desc")
     );
-    return () => { unsub1(); unsub2(); };
+    const unsub3 = subscribeToCollection(
+      user.uid,
+      "incomes",
+      (docs) => setIncomes(docs as Income[]),
+      where("incomeDate", ">=", `${monthPrefix}-01`),
+      where("incomeDate", "<=", lastDay),
+      orderBy("incomeDate", "desc")
+    );
+    const unsub4 = subscribeToCollection(
+      user.uid,
+      "investments",
+      (docs) => setInvestments(docs as Investment[]),
+      where("investedDate", ">=", `${monthPrefix}-01`),
+      where("investedDate", "<=", lastDay),
+      orderBy("investedDate", "desc")
+    );
+    return () => { unsub1(); unsub2(); unsub3(); unsub4(); };
   }, [user, monthPrefix, lastDay]);
 
   async function addCategory(e: React.FormEvent) {
@@ -122,6 +154,61 @@ export default function BudgetPage() {
     }
   }
 
+  async function addIncome(e: React.FormEvent) {
+    e.preventDefault();
+    if (!user || incAmount <= 0 || !incSource.trim()) return;
+    try {
+      await addDocument(user.uid, "incomes", {
+        amount: incAmount,
+        source: incSource.trim(),
+        incomeDate: incDate,
+      });
+      setIncAmount(0);
+      setIncSource("");
+      setIncDialogOpen(false);
+    } catch {
+      toast.error("Failed to add income");
+    }
+  }
+
+  async function deleteIncome(id: string) {
+    if (!user) return;
+    try {
+      await removeDocument(user.uid, "incomes", id);
+    } catch {
+      toast.error("Failed to delete income");
+    }
+  }
+
+  async function addInvestment(e: React.FormEvent) {
+    e.preventDefault();
+    if (!user || invAmount <= 0 || !invName.trim()) return;
+    try {
+      await addDocument(user.uid, "investments", {
+        name: invName.trim(),
+        amount: invAmount,
+        type: invType,
+        platform: invPlatform.trim(),
+        investedDate: invDate,
+      });
+      setInvName("");
+      setInvAmount(0);
+      setInvPlatform("");
+      setInvDialogOpen(false);
+    } catch {
+      toast.error("Failed to add investment");
+    }
+  }
+
+  async function deleteInvestment(id: string) {
+    if (!user) return;
+    try {
+      await removeDocument(user.uid, "investments", id);
+    } catch {
+      toast.error("Failed to delete investment");
+    }
+  }
+
   // Group expenses by category
   const spendingByCategory = categories.map((cat) => {
     const total = expenses
@@ -132,6 +219,9 @@ export default function BudgetPage() {
 
   const totalSpent = expenses.reduce((sum, e) => sum + e.amount, 0);
   const totalBudget = categories.reduce((sum, c) => sum + c.monthlyLimit, 0);
+  const totalIncome = incomes.reduce((sum, i) => sum + i.amount, 0);
+  const totalSaved = totalIncome - totalSpent;
+  const totalInvested = investments.reduce((sum, i) => sum + i.amount, 0);
 
   const pieData = spendingByCategory
     .filter((s) => s.spent > 0)
@@ -142,7 +232,7 @@ export default function BudgetPage() {
       <div className="space-y-6">
         <div className="flex items-center justify-between">
           <h1 className="text-2xl font-bold">Budget</h1>
-          <div className="flex gap-2">
+          <div className="flex gap-2 flex-wrap">
             <Dialog open={catDialogOpen} onOpenChange={setCatDialogOpen}>
               <DialogTrigger render={<Button variant="outline" size="sm" />}>
                 + Category
@@ -222,10 +312,91 @@ export default function BudgetPage() {
                 </form>
               </DialogContent>
             </Dialog>
+            <Dialog open={incDialogOpen} onOpenChange={setIncDialogOpen}>
+              <DialogTrigger render={<Button variant="outline" size="sm" />}>
+                + Income
+              </DialogTrigger>
+              <DialogContent>
+                <DialogHeader>
+                  <DialogTitle>Add Income</DialogTitle>
+                </DialogHeader>
+                <form onSubmit={addIncome} className="space-y-4">
+                  <div className="space-y-2">
+                    <Label>Source</Label>
+                    <Input value={incSource} onChange={(e) => setIncSource(e.target.value)} placeholder="e.g. Salary, Freelance" />
+                  </div>
+                  <div className="flex gap-4">
+                    <div className="space-y-2 flex-1">
+                      <Label>Amount</Label>
+                      <Input type="number" step="0.01" value={incAmount} onChange={(e) => setIncAmount(Number(e.target.value))} />
+                    </div>
+                    <div className="space-y-2">
+                      <Label>Date</Label>
+                      <Input type="date" value={incDate} onChange={(e) => setIncDate(e.target.value)} />
+                    </div>
+                  </div>
+                  <Button type="submit" className="w-full">Add Income</Button>
+                </form>
+              </DialogContent>
+            </Dialog>
+            <Dialog open={invDialogOpen} onOpenChange={setInvDialogOpen}>
+              <DialogTrigger render={<Button variant="outline" size="sm" />}>
+                + Investment
+              </DialogTrigger>
+              <DialogContent>
+                <DialogHeader>
+                  <DialogTitle>Add Investment</DialogTitle>
+                </DialogHeader>
+                <form onSubmit={addInvestment} className="space-y-4">
+                  <div className="space-y-2">
+                    <Label>Name</Label>
+                    <Input value={invName} onChange={(e) => setInvName(e.target.value)} placeholder="e.g. AAPL, Bitcoin, S&P 500" />
+                  </div>
+                  <div className="flex gap-4">
+                    <div className="space-y-2 flex-1">
+                      <Label>Amount</Label>
+                      <Input type="number" step="0.01" value={invAmount} onChange={(e) => setInvAmount(Number(e.target.value))} />
+                    </div>
+                    <div className="space-y-2">
+                      <Label>Type</Label>
+                      <select
+                        value={invType}
+                        onChange={(e) => setInvType(e.target.value as Investment["type"])}
+                        className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm"
+                      >
+                        <option value="stocks">Stocks</option>
+                        <option value="crypto">Crypto</option>
+                        <option value="mutual-funds">Mutual Funds</option>
+                        <option value="real-estate">Real Estate</option>
+                        <option value="fixed-deposit">Fixed Deposit</option>
+                        <option value="other">Other</option>
+                      </select>
+                    </div>
+                  </div>
+                  <div className="flex gap-4">
+                    <div className="space-y-2 flex-1">
+                      <Label>Platform</Label>
+                      <Input value={invPlatform} onChange={(e) => setInvPlatform(e.target.value)} placeholder="e.g. Zerodha, Coinbase" />
+                    </div>
+                    <div className="space-y-2">
+                      <Label>Date</Label>
+                      <Input type="date" value={invDate} onChange={(e) => setInvDate(e.target.value)} />
+                    </div>
+                  </div>
+                  <Button type="submit" className="w-full">Add Investment</Button>
+                </form>
+              </DialogContent>
+            </Dialog>
           </div>
         </div>
 
         <div className="grid grid-cols-2 gap-4">
+          <Card>
+            <CardContent className="pt-6 text-center">
+              <p className="text-3xl font-bold text-blue-500">${totalIncome.toFixed(2)}</p>
+              <p className="text-sm text-muted-foreground">Income This Month</p>
+            </CardContent>
+          </Card>
           <Card>
             <CardContent className="pt-6 text-center">
               <p className="text-3xl font-bold text-rose-500">${totalSpent.toFixed(2)}</p>
@@ -234,8 +405,14 @@ export default function BudgetPage() {
           </Card>
           <Card>
             <CardContent className="pt-6 text-center">
-              <p className="text-3xl font-bold text-emerald-500">${(totalBudget - totalSpent).toFixed(2)}</p>
-              <p className="text-sm text-muted-foreground">Remaining</p>
+              <p className={`text-3xl font-bold ${totalSaved >= 0 ? "text-emerald-500" : "text-rose-500"}`}>${totalSaved.toFixed(2)}</p>
+              <p className="text-sm text-muted-foreground">Saved This Month</p>
+            </CardContent>
+          </Card>
+          <Card>
+            <CardContent className="pt-6 text-center">
+              <p className="text-3xl font-bold text-violet-500">${totalInvested.toFixed(2)}</p>
+              <p className="text-sm text-muted-foreground">Invested This Month</p>
             </CardContent>
           </Card>
         </div>
@@ -244,6 +421,8 @@ export default function BudgetPage() {
           <TabsList>
             <TabsTrigger value="overview">Overview</TabsTrigger>
             <TabsTrigger value="expenses">Expenses</TabsTrigger>
+            <TabsTrigger value="income">Income</TabsTrigger>
+            <TabsTrigger value="investments">Investments</TabsTrigger>
           </TabsList>
 
           <TabsContent value="overview" className="space-y-4 mt-4">
@@ -336,6 +515,73 @@ export default function BudgetPage() {
             })}
             {expenses.length === 0 && (
               <p className="text-center text-muted-foreground py-8">No expenses this month.</p>
+            )}
+          </TabsContent>
+
+          <TabsContent value="income" className="space-y-2 mt-4">
+            {incomes.map((inc) => (
+              <Card key={inc.id}>
+                <CardContent className="flex items-center gap-3 py-3">
+                  <span className="text-xl">💵</span>
+                  <div className="flex-1">
+                    <p className="text-sm font-medium">{inc.source}</p>
+                    <p className="text-xs text-muted-foreground">{inc.incomeDate}</p>
+                  </div>
+                  <span className="font-mono text-sm font-medium text-emerald-500">
+                    +${inc.amount.toFixed(2)}
+                  </span>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => deleteIncome(inc.id)}
+                    className="text-muted-foreground hover:text-destructive"
+                  >
+                    ✕
+                  </Button>
+                </CardContent>
+              </Card>
+            ))}
+            {incomes.length === 0 && (
+              <p className="text-center text-muted-foreground py-8">No income recorded this month.</p>
+            )}
+          </TabsContent>
+
+          <TabsContent value="investments" className="space-y-2 mt-4">
+            {investments.map((inv) => {
+              const typeLabels: Record<Investment["type"], string> = {
+                stocks: "📈 Stocks",
+                crypto: "🪙 Crypto",
+                "mutual-funds": "📊 Mutual Funds",
+                "real-estate": "🏠 Real Estate",
+                "fixed-deposit": "🏦 Fixed Deposit",
+                other: "💼 Other",
+              };
+              return (
+                <Card key={inv.id}>
+                  <CardContent className="flex items-center gap-3 py-3">
+                    <div className="flex-1">
+                      <p className="text-sm font-medium">{inv.name}</p>
+                      <p className="text-xs text-muted-foreground">
+                        {typeLabels[inv.type]} {inv.platform && `· ${inv.platform}`} · {inv.investedDate}
+                      </p>
+                    </div>
+                    <span className="font-mono text-sm font-medium text-violet-500">
+                      ${inv.amount.toFixed(2)}
+                    </span>
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => deleteInvestment(inv.id)}
+                      className="text-muted-foreground hover:text-destructive"
+                    >
+                      ✕
+                    </Button>
+                  </CardContent>
+                </Card>
+              );
+            })}
+            {investments.length === 0 && (
+              <p className="text-center text-muted-foreground py-8">No investments recorded this month.</p>
             )}
           </TabsContent>
         </Tabs>

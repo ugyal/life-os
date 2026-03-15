@@ -76,6 +76,24 @@ export interface Savings {
   createdAt: Timestamp;
 }
 
+export interface Income {
+  id: string;
+  amount: number;
+  source: string;
+  incomeDate: string;
+  createdAt: Timestamp;
+}
+
+export interface Investment {
+  id: string;
+  name: string;
+  amount: number;
+  type: "stocks" | "crypto" | "mutual-funds" | "real-estate" | "fixed-deposit" | "other";
+  platform: string;
+  investedDate: string;
+  createdAt: Timestamp;
+}
+
 export interface Goal {
   id: string;
   title: string;
